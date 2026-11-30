@@ -69,31 +69,23 @@ jobs:
       - name: Build firmware
         run: |
           set -o pipefail
-          make -j"$(nproc)" 2>&1 | tee build.log | grep -v -E '^ *make(\[[0-9]+\])? ' | tail -n 40
+          make -j"$(nproc)" 2>&1 | tee build.log | tail -n 30
+
+      - name: Rerun failed part (verbose)
+        if: failure()
+        run: |
+          echo "=== config sanity ==="
+          grep -E '^CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_nokia_xg-040g-md=' .config || true
+          grep -E '^CONFIG_PACKAGE_(mwan3|iptables-nft|ipset)=' .config || true
+          echo "=== build.log line count ==="
+          wc -l build.log || true
+          echo "=== make -j1 V=s rerun (tail 800) ==="
+          make -j1 V=s 2>&1 | tail -n 800 || true
 
       - name: Show output
         if: always()
         run: |
           ls -lh bin/targets/airoha/an7581/ 2>/dev/null || true
-          tail -n 40 build.log 2>/dev/null || true
-
-      - name: Show build errors
-        if: failure()
-        run: |
-          echo "=== error grep ==="
-          grep -n -iE 'error|conflict|not available|unable to select|unable to|failed|Collected errors' build.log | tail -n 120 || true
-          echo "=== last 250 lines ==="
-          tail -n 250 build.log || true
-          tail -n 3000 build.log > build-tail.log 2>/dev/null || true
-
-      - name: Upload build log tail
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log-tail
-          path: build-tail.log
-          if-no-files-found: warn
-          retention-days: 7
 
       - name: Upload artifacts
         if: success()
