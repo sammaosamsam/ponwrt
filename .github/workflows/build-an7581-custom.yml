@@ -58,7 +58,7 @@ jobs:
         run: |
           ./scripts/kconfig.pl + \
             configs/an7581.config \
-            configs/release.config \
+            + configs/release.config \
             configs/custom-dualwan.config > .config
           make defconfig
           grep -E '^CONFIG_PACKAGE_(mwan3|luci-app-mwan3|iptables-zz-legacy|ipset|pbr|ppp-mod-pppoe)=' .config || true
