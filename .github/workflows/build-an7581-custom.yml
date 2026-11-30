@@ -54,6 +54,20 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Load repository signing key
+        env:
+          PONWRT_APK_PRIVATE_KEY: ${{ secrets.PONWRT_APK_PRIVATE_KEY }}
+        run: |
+          if [ -n "$PONWRT_APK_PRIVATE_KEY" ]; then
+            umask 077
+            printf '%s\n' "$PONWRT_APK_PRIVATE_KEY" > private-key.pem
+            openssl ec -in private-key.pem -pubout -out public-key.pem
+            echo "signing key loaded"
+          else
+            echo "::error::PONWRT_APK_PRIVATE_KEY secret missing"
+            exit 1
+          fi
+
       - name: Configure an7581 with custom additions
         run: |
           ./scripts/kconfig.pl + \
@@ -96,5 +110,6 @@ jobs:
             bin/targets/airoha/an7581/*nokia_xg-040g-md-ubi*.itb
             bin/targets/airoha/an7581/*nokia_xg-040g-md-ubi*sysupgrade*
             bin/targets/airoha/an7581/sha256sums
+            bin/targets/airoha/an7581/packages/*.apk
           if-no-files-found: warn
           retention-days: 14
