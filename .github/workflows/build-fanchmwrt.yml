@@ -1,0 +1,118 @@
+name: Build fanchmwrt (dual WAN + dae)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'configs/fanchmwrt-an7581.config'
+      - 'configs/custom-fanchmwrt-dualwan.config'
+      - '.github/workflows/build-fanchmwrt.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fanchmwrt-build
+
+      - name: Free build space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk \
+            gettext git g++-multilib gcc-multilib gperf help2man intltool \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \
+            python3 python3-docutils python3-pip python3-ply python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs unzip wget xxd zlib1g-dev zstd dwarves
+
+      - name: Clone fanchmwrt source
+        run: |
+          mkdir -p /tmp/myrepo
+          cp -r configs /tmp/myrepo/
+          cp -r .github /tmp/myrepo/
+          shopt -s extglob
+          rm -rf !(.git|.github|configs|dl)
+          git clone --depth 1 --single-branch \
+            --branch fanchmwrt-26.11 \
+            https://github.com/fanchmwrt/fanchmwrt-snapshot.git ./_src
+          cp -a ./_src/. .
+          rm -rf ./_src
+          cp -r /tmp/myrepo/configs/. ./configs/
+          mkdir -p .github/workflows
+          cp -r /tmp/myrepo/.github/workflows/. .github/workflows/
+          echo "cloned fanchmwrt:"
+          git -C . rev-parse --short HEAD 2>/dev/null || head -3 README.md
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: fanchmwrt-dl-an7581-${{ hashFiles('configs/*.config') }}
+          restore-keys: |
+            fanchmwrt-dl-an7581-
+
+      - name: Install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Add dae feed
+        run: |
+          git clone --depth 1 https://github.com/kenzok8/openwrt-daede.git package/daede
+          ls package/daede/
+
+      - name: Configure
+        run: |
+          ./scripts/kconfig.pl + \
+            configs/fanchmwrt-an7581.config \
+            + configs/custom-fanchmwrt-dualwan.config > .config
+          make defconfig
+          echo "=== key options ==="
+          grep -E '^CONFIG_(TARGET_DEVICE_airoha_an7581_DEVICE_nokia_xg-040g-md-ubi|KERNEL_DEBUG_INFO_BTF|KERNEL_XDP_SOCKETS|PACKAGE_mwan3|PACKAGE_dae|PACKAGE_daed|PACKAGE_luci-app-daede|PACKAGE_iptables-nft)=' .config || true
+
+      - name: Download sources
+        run: make download -j"$(nproc)"
+
+      - name: Build firmware
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" 2>&1 | tee build.log | tail -n 40
+
+      - name: Rerun failed part (verbose)
+        if: failure()
+        run: |
+          echo "=== config sanity ==="
+          grep -E '^CONFIG_(KERNEL_DEBUG_INFO_BTF|KERNEL_XDP_SOCKETS|PACKAGE_mwan3|PACKAGE_dae|PACKAGE_iptables-nft)=' .config || true
+          echo "=== make -j1 V=s rerun (tail 600) ==="
+          make -j1 V=s 2>&1 | tail -n 600 || true
+
+      - name: Upload artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fanchmwrt-an7581-dualwan-dae
+          path: |
+            bin/targets/airoha/an7581/*nokia_xg-040g-md-ubi*.itb
+            bin/targets/airoha/an7581/*nokia_xg-040g-md-ubi*sysupgrade*
+            bin/targets/airoha/an7581/sha256sums
+          if-no-files-found: warn
+          retention-days: 14
