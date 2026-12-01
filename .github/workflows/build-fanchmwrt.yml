@@ -1,3 +1,4 @@
+# CI trigger test
 name: Build fanchmwrt (dual WAN + dae)
 
 on:
